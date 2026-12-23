@@ -12,12 +12,15 @@
 :root[data-theme=light]{--bg:#fafaf9;--fg:#1f2328;--sub:#6b7280;--line:#d6d3d1;--ac:#2563eb}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.5 system-ui,sans-serif}
-main{max-width:340px;margin:0 auto;padding:36px 20px;text-align:center}
+main{max-width:640px;margin:0 auto;padding:36px 20px;text-align:center}
 h1{font-size:18px;margin:0 0 18px}
-input{width:100%;font:inherit;color:inherit;background:none;border:0;border-bottom:1px solid var(--line);padding:8px 2px;outline:0}
-input:focus{border-color:var(--ac)}
-#out{margin-top:24px}
-#qr{width:240px;max-width:100%;border-radius:6px}
+#link{display:block;max-width:300px;margin:0 auto;width:100%;font:inherit;color:inherit;background:none;border:0;border-bottom:1px solid var(--line);padding:8px 2px;outline:0}
+#link:focus{border-color:var(--ac)}
+[hidden]{display:none!important}
+#qr{display:block;margin:0 auto;max-width:100%;border-radius:6px}
+#box{position:relative;width:240px;max-width:100%;margin:0 auto;touch-action:none;cursor:nwse-resize;user-select:none;-webkit-user-select:none}
+#box #qr{width:100%}
+#box::after{content:"⤡";position:absolute;right:-8px;bottom:-8px;width:28px;height:28px;border-radius:50%;background:var(--ac);color:#fff;font:16px/28px system-ui;pointer-events:none}
 button{font:inherit;font-size:14px;color:var(--ac);background:none;border:0;padding:8px;cursor:pointer}
 .sub{color:var(--sub);font-size:13px}
 #info{margin-top:40px}
@@ -30,8 +33,9 @@ button{font:inherit;font-size:14px;color:var(--ac);background:none;border:0;padd
 <h1>QR 만들기</h1>
 <input id="link" type="text" inputmode="url" autocomplete="off" autocapitalize="off" placeholder="링크 붙여넣기" aria-label="링크">
 <div id="out" hidden>
-<img id="qr" alt="QR 코드">
-<div><button id="save">이미지 저장</button></div>
+<div id="box"><img id="qr" alt="QR 코드" draggable="false"></div>
+<div class="sub">QR을 끌면 크기가 바뀌어요</div>
+<div><button id="save">이미지 저장</button><button id="again">새 링크</button></div>
 </div>
 <div id="msg" class="sub" role="status"></div>
 <div id="info"><button id="ib">ⓘ 앱 정보</button><div id="addr" hidden></div></div>
@@ -2342,7 +2346,7 @@ const $=id=>document.getElementById(id);
 qrcode.stringToBytes=qrcode.stringToBytesFuncs["UTF-8"];
 function make(){
   let t=$("link").value.trim();
-  $("msg").textContent="";$("out").hidden=true;
+  $("msg").textContent="";
   if(!t)return;
   if(/^[\w-]+(\.[\w-]+)+([\/?#]\S*)?$/.test(t))t="https://"+t;
   try{
@@ -2352,13 +2356,45 @@ function make(){
     const g=c.getContext("2d");
     g.fillStyle="#fff";g.fillRect(0,0,c.width,c.height);g.fillStyle="#000";
     for(let r=0;r<n;r++)for(let k=0;k<n;k++)if(q.isDark(r,k))g.fillRect((k+m)*s,(r+m)*s,s,s);
-    $("qr").src=c.toDataURL("image/png");$("out").hidden=false;
+    $("qr").src=c.toDataURL("image/png");$("out").hidden=false;$("link").hidden=true;$("link").blur();
   }catch(e){$("msg").textContent="링크가 너무 길어 QR 코드를 만들 수 없어요.";}
 }
-$("link").addEventListener("input",make);
+// 붙여넣기는 바로, 직접 입력은 Enter를 누르면 만든다
+let prev="";
+$("link").addEventListener("input",e=>{
+  const v=e.target.value,pasted=/^insertFrom/.test(e.inputType||"")||v.length-prev.length>5;
+  prev=v;$("msg").textContent="";
+  if(pasted)make();
+});
+$("link").addEventListener("keydown",e=>{if(e.key==="Enter"&&!e.isComposing)make();});
+$("link").addEventListener("change",()=>{if(!$("link").hidden)make();});
+// 끌기(마우스·손가락 하나) 또는 두 손가락 벌리기로 크기 조절
+let size=240;
+function resize(v){size=Math.round(Math.min(600,Math.max(120,v)));$("box").style.width=size+"px";}
+try{resize(Number(localStorage.getItem("qrSize"))||240);}catch(e){resize(240);}
+const box=$("box"),pts=new Map();let from=null;
+function begin(){
+  const p=[...pts.values()],r=box.getBoundingClientRect(),w=r.width;
+  if(p.length>1)from={w,d:Math.hypot(p[0].x-p[1].x,p[0].y-p[1].y)||1};
+  else if(p.length)from={w,x:p[0].x,y:p[0].y,sx:p[0].x<r.left+w/2?-1:1,sy:p[0].y<r.top+r.height/2?-1:1};
+  else from=null;
+}
+box.addEventListener("pointerdown",e=>{e.preventDefault();box.setPointerCapture(e.pointerId);pts.set(e.pointerId,{x:e.clientX,y:e.clientY});begin();});
+box.addEventListener("pointermove",e=>{
+  if(!pts.has(e.pointerId))return;
+  pts.set(e.pointerId,{x:e.clientX,y:e.clientY});
+  const p=[...pts.values()];
+  if(p.length>1)resize(from.w*Math.hypot(p[0].x-p[1].x,p[0].y-p[1].y)/from.d);
+  else resize(from.w+(e.clientX-from.x)*from.sx+(e.clientY-from.y)*from.sy);
+});
+function end(e){if(!pts.delete(e.pointerId))return;begin();try{localStorage.setItem("qrSize",size);}catch(x){}}
+box.addEventListener("pointerup",end);box.addEventListener("pointercancel",end);
+$("again").onclick=()=>{$("link").value=prev="";$("out").hidden=true;$("link").hidden=false;$("msg").textContent="";$("link").focus();};
 const dl=window.claude&&window.claude.use?window.claude.use("downloads"):null;
 $("save").onclick=async()=>{
-  const url=$("qr").src;
+  const px=Math.round($("box").getBoundingClientRect().width)*3,c=document.createElement("canvas");c.width=c.height=px;
+  const g=c.getContext("2d");g.imageSmoothingEnabled=false;g.drawImage($("qr"),0,0,px,px);
+  const url=c.toDataURL("image/png");
   try{
     if(dl){
       const d=await dl;
